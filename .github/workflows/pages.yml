@@ -1,0 +1,56 @@
+name: Publish HOMEOS website
+on:
+  push:
+    branches: [main]
+    paths:
+      - homeos-site.zip
+      - homeos-site.zip.sha256
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: homeos-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/configure-pages@v5
+      - name: Verify and unpack the static website
+        run: |
+          sha256sum -c homeos-site.zip.sha256
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          root = Path('_site').resolve()
+          root.mkdir()
+          with ZipFile('homeos-site.zip') as archive:
+              for item in archive.infolist():
+                  destination = (root / item.filename).resolve()
+                  if not destination.is_relative_to(root):
+                      raise ValueError('Invalid archive path')
+                  if (item.external_attr >> 16) & 0o170000 == 0o120000:
+                      raise ValueError('Symlinks are not allowed')
+              archive.extractall(root)
+          assert (root / 'index.html').is_file()
+          assert (root / 'assets/app.js').is_file()
+          assert (root / 'config.js').is_file()
+          PY
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v4
